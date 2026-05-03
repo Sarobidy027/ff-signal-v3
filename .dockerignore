@@ -1,0 +1,12 @@
+node_modules
+dist
+native/target
+native/Cargo.lock
+.env
+data
+*.md
+.git
+.gitignore
+tests
+.github
+.vscode
