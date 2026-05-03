@@ -1,51 +1,32 @@
-# Stage 1: Build the native Rust module
 FROM rust:1.77-slim-bookworm AS rust-builder
-
 WORKDIR /app/native
-
-# Dépendances de build pour napi-rs
-RUN apt-get update && apt-get install -y \
-pkg-config \
-libssl-dev \
-&& rm -rf /var/lib/apt/lists/*
-
-COPY native/Cargo.toml native/Cargo.lock* native/build.rs ./
+RUN apt-get update && apt-get install -y pkg-config libssl-dev curl build-essential && rm -rf /var/lib/apt/lists/*
+COPY native/Cargo.toml native/Cargo.lock* ./
+COPY native/build.rs ./
+RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && cargo build --release 2>/dev/null || true
 COPY native/src ./src
-
-# Build le module natif
 RUN cargo build --release
+RUN find target/release -name "*.so" -o -name "*.dylib" -o -name "*.dll" 2>/dev/null
 
-# Stage 2: Node.js application
 FROM node:20-slim AS node-builder
-
 WORKDIR /app
-
-# Dépendances Node.js
 COPY package*.json ./
-RUN npm ci --only=production
+COPY tsconfig.json ./
+RUN npm ci
+COPY src ./src
+RUN npm run build
+RUN ls -la dist/ && test -f dist/main.js
 
-# Stage 3: Final image
-FROM node:20-slim
-
+FROM node:20-slim AS production
 WORKDIR /app
-
-# Copier les dépendances Node.js
-COPY --from=node-builder /app/node_modules ./node_modules
-
-# Copier le code source TypeScript compilé
-COPY dist ./dist
-
-# Copier le module natif Rust
-COPY --from=rust-builder /app/native/target/release/libff_signals_native.so ./native/
-COPY native/index.js ./native/
-
-# Copier les fichiers de configuration
-COPY .env.example .env
-
-# Créer le répertoire de données
-RUN mkdir -p /app/data
-
-EXPOSE 8000
-
-# Utiliser $PORT pour Render
+COPY package*.json ./
+RUN npm ci --only=production && npm cache clean --force
+COPY --from=node-builder /app/dist ./dist
+COPY --from=rust-builder /app/native/target/release/libff_signals_native.* ./native/ 2>/dev/null || true
+COPY native/index.js ./native/ 2>/dev/null || true
+COPY .env.example ./.env.example
+RUN mkdir -p /data
+ENV NODE_ENV=production
+ENV PORT=10000
+EXPOSE ${PORT}
 CMD ["node", "dist/main.js"]
